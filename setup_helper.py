@@ -71,7 +71,32 @@ def garmin_login(email: str, password: str) -> None:
             sys.exit("  No MFA code entered.")
         return code
 
-    Garmin(email, password, prompt_mfa=prompt_mfa).login(tokenstore=str(TOKEN_STORE))
+    from garminconnect import (
+        GarminConnectAuthenticationError,
+        GarminConnectConnectionError,
+        GarminConnectTooManyRequestsError,
+    )
+
+    try:
+        Garmin(email, password, prompt_mfa=prompt_mfa).login(tokenstore=str(TOKEN_STORE))
+    except GarminConnectTooManyRequestsError:
+        sys.exit(
+            "\n  Garmin is blocking logins for a while after too many attempts.\n"
+            "  Wait 15-30 minutes, then paste the same setup command again."
+        )
+    except GarminConnectAuthenticationError:
+        # Drop the saved login so the next run asks for it again
+        ENV_FILE.unlink(missing_ok=True)
+        sys.exit(
+            "\n  Garmin did not accept that email, password or MFA code.\n"
+            "  Check them by logging in at https://connect.garmin.com, then paste the\n"
+            "  same setup command again. It will ask for your login again."
+        )
+    except GarminConnectConnectionError as e:
+        sys.exit(
+            "\n  Could not reach Garmin Connect. Check your internet connection and paste\n"
+            f"  the same setup command again.\n  (Details: {e})"
+        )
     print(f"  Authenticated as {email}")
     print(f"  Tokens cached to {TOKEN_STORE}")
     print("  (Future logins are automatic — no password or MFA code needed)\n")
