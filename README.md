@@ -9,6 +9,63 @@ focused training). The framework, HR zones, and per-activity analysis are
 exposed as MCP resources so Claude acts as a coach with consistent priors
 across sessions.
 
+## Get started
+
+### What you need
+
+- Garmin Connect account (MFA supported)
+- Claude Desktop ([download](https://claude.ai/download)) **or** Claude Code CLI
+
+Nothing else: the setup script installs git, Python and the dependencies.
+
+### Install
+
+**Mac** — open **Terminal** (search "Terminal" in Spotlight) and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/martinbo94/garmin-mcp/main/setup.sh | bash
+```
+
+**Windows** — open **PowerShell** (search "PowerShell" in the Start menu) and paste:
+
+```powershell
+irm https://raw.githubusercontent.com/martinbo94/garmin-mcp/main/setup.ps1 | iex
+```
+
+The script:
+
+1. Installs git if it is missing (Mac: Apple's Command Line Tools, a dialog
+   asks you to click Install; Windows: via winget) and downloads the repo to
+   `garmin-mcp` in your home folder.
+2. Installs [uv](https://docs.astral.sh/uv/), which downloads Python 3.12 into
+   the project's `.venv` along with the dependencies. No admin rights, and it
+   leaves any other Python on the machine alone.
+3. Asks for your Garmin email and password (the password is hidden while you
+   type) and saves them to `.env` in the repo folder, readable only by you.
+4. Logs in to Garmin (asking for an MFA code if enabled) and caches the tokens.
+5. Registers the server with Claude Desktop, and with Claude Code if it is installed.
+
+Every step skips what is already done, so the same command also updates an
+existing install. From inside a clone you can run `bash setup.sh` (Mac) or
+`powershell -ExecutionPolicy Bypass -File setup.ps1` (Windows) instead.
+
+After setup finishes:
+1. Quit Claude Desktop completely and open it again (Mac: Cmd+Q; Windows:
+   right-click the Claude icon by the clock and choose Quit)
+2. Start a new chat and say **"Let's set up my profile"**
+
+### Good to know
+
+- **Claude Desktop (or Claude Code) on a computer only.** The server runs on
+  your own machine, so it is not available in Claude on your phone or on
+  claude.ai in a browser.
+- **The computer must be on** when you use it; nothing runs in the cloud.
+- **If the Garmin login fails**, the setup says why and what to do. A wrong
+  password makes the next run ask for the login again. Garmin also blocks
+  logins for a while after too many attempts: then wait 15–30 minutes and
+  paste the same command again. It picks up where it stopped.
+- **To update** later, paste the same command again.
+
 ## Architecture
 
 ```
@@ -52,49 +109,7 @@ Everything flows through Garmin Connect — no Strava account required.
 A local SQLite cache sits between Garmin and Claude so weekly analysis
 doesn't re-hit the API on every query.
 
-## Setup
-
-### Requirements
-
-- Garmin Connect account (MFA supported)
-- Claude Desktop ([download](https://claude.ai/download)) **or** Claude Code CLI
-
-Nothing else: the setup script installs git, Python and the dependencies.
-
-### Quick setup
-
-**Mac** — open **Terminal** (search "Terminal" in Spotlight) and paste:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/martinbo94/garmin-mcp/main/setup.sh | bash
-```
-
-**Windows** — open **PowerShell** (search "PowerShell" in the Start menu) and paste:
-
-```powershell
-irm https://raw.githubusercontent.com/martinbo94/garmin-mcp/main/setup.ps1 | iex
-```
-
-The script:
-
-1. Installs git if it is missing (Mac: Apple's Command Line Tools, a dialog
-   asks you to click Install; Windows: via winget) and downloads the repo to
-   `garmin-mcp` in your home folder.
-2. Installs [uv](https://docs.astral.sh/uv/), which downloads Python 3.12 into
-   the project's `.venv` along with the dependencies. No admin rights, and it
-   leaves any other Python on the machine alone.
-3. Asks for your Garmin email and password (the password is hidden while you
-   type) and saves them to `.env` in the repo folder, readable only by you.
-4. Logs in to Garmin (asking for an MFA code if enabled) and caches the tokens.
-5. Registers the server with Claude Desktop, and with Claude Code if it is installed.
-
-Every step skips what is already done, so the same command also updates an
-existing install. From inside a clone you can run `bash setup.sh` (Mac) or
-`powershell -ExecutionPolicy Bypass -File setup.ps1` (Windows) instead.
-
-After setup finishes:
-1. Quit Claude Desktop completely and open it again
-2. Start a new chat and say **"Let's set up my profile"**
+## Setup details
 
 ### Manual setup
 
