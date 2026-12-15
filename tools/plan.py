@@ -23,6 +23,9 @@ def _structure_sig(w: dict) -> str:
         "continuous": w.get("continuous"),
         "interval": w.get("interval"),
     }
+    if w.get("sport", "running") != "running":
+        # Only when set, so signatures of existing running entries don't change.
+        payload["sport"] = w["sport"]
     return hashlib.sha1(
         _json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()
@@ -38,6 +41,8 @@ def get_plan() -> dict:
     prog-long/race/strength/rest), a name + optional description, and
     either a `continuous` block (mapping to create_continuous_run inputs)
     or an `interval` block (mapping to create_interval_workout inputs).
+    An entry may set `"sport": "cardio"` to make it a cardio
+    session instead of a run (time/lap steps only).
     A strength workout may instead name a reusable template:
     `"strength_template": "<name>"` (see create_strength_workout).
     Materialized workouts also carry garmin_workout_id and
@@ -349,6 +354,7 @@ def materialize_plan(
                     distance_meters=c.get("distance_m"),
                     duration_seconds=c.get("duration_s"),
                     description=w.get("description"),
+                    sport=w.get("sport", "running"),
                 )
             elif w.get("interval"):
                 iv = w["interval"]
@@ -361,6 +367,7 @@ def materialize_plan(
                     sets=sets,
                     cooldown=cooldown_step,
                     description=w.get("description"),
+                    sport=w.get("sport", "running"),
                 )
             else:
                 errors.append(f"{w['date']}: no continuous or interval block")

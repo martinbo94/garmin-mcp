@@ -119,7 +119,9 @@ Athlete profile and race-goal estimation:
 ━━━ WHEN THE USER USES WORKOUTS + HEALTH ONLY ━━━━━━━━━━━━━━━━━━━━━━
 
 Core tools:
-- Build sessions: `create_continuous_run`, `create_interval_workout`; edit in place with `update_workout`
+- Build sessions: `create_continuous_run`, `create_interval_workout`; edit in place with `update_workout`.
+  Pass `sport="cardio"` for a session on the watch's Cardio activity (time or lap steps only).
+  It does not appear under Elliptical; elliptical intervals must be set up on the watch.
 - Schedule: `schedule_workout`, `reschedule_workout`, `swap_scheduled_workouts`
 - Review a session: `activity_breakdown`
 - Daily readiness: `morning_check_in`

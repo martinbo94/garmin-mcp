@@ -219,6 +219,12 @@ git.
 | `delete_workout_template` | Remove a template |
 | `cleanup_workout_templates` | Delete templates no future schedule references (dry-run default; only touches templates this MCP created — hand-made ones are never deleted) |
 
+`create_continuous_run`, `create_interval_workout` and `update_workout` take `sport="cardio"` for a
+`cardio_training` workout: it starts on the watch's Cardio activity and is not logged as a run. Cardio steps end on
+time or a lap press, never distance. Plan entries take `"sport": "cardio"`. There is no way to make a workout that
+appears under the Elliptical activity: Garmin's workout API has no elliptical sport, `subSportType` is not passed to
+the watch, and an "other" (generic) workout doesn't show there either (tested on an FR265, 2026-12-08).
+
 ### Scheduling
 
 | Tool | What it does |

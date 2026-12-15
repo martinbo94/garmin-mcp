@@ -1,6 +1,6 @@
 """Workout templates: connection test, read, create, update, delete."""
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
 import garmin_sync
 from core import EndCondition, IntervalSet, Step, _client, mcp
@@ -44,6 +44,35 @@ def get_workout_template(workout_id: int) -> dict:
 
 # ─── Write tools ───────────────────────────────────────────────────────
 _RUNNING_SPORT = {"sportTypeId": 1, "sportTypeKey": "running", "displayOrder": 1}
+# Garmin has no elliptical workout sport (GET /workout-service/workout/types lists
+# running, cycling, swimming, strength_training, cardio_training, ...). Tested on an
+# FR265 (2026-12-08): a cardio workout shows up only under the watch's Cardio
+# activity, NOT under Elliptical. Neither does sport "other" (FIT sport generic),
+# and subSportType="ELLIPTICAL" is stored but not written to the watch FIT file.
+# Unlisted sportTypeIds are dropped. Elliptical intervals must be set up on the watch.
+_CARDIO_SPORT = {"sportTypeId": 6, "sportTypeKey": "cardio_training", "displayOrder": 6}
+_SPORTS = {"running": _RUNNING_SPORT, "cardio": _CARDIO_SPORT}
+Sport = Literal["running", "cardio"]
+
+
+def _sport_dict(sport: str) -> dict:
+    try:
+        return _SPORTS[sport]
+    except KeyError:
+        raise ValueError(f"Unknown sport {sport!r}; expected one of {sorted(_SPORTS)}.") from None
+
+
+def _sport_name(sport_type: Optional[dict]) -> Optional[str]:
+    """Map a Garmin sportType dict back to our sport name (None if not one of ours)."""
+    key = (sport_type or {}).get("sportTypeKey")
+    return next((n for n, d in _SPORTS.items() if d["sportTypeKey"] == key), None)
+
+
+def _check_no_distance(sport: str, ecs: list) -> None:
+    """Cardio/elliptical has no reliable distance on the watch: a distance step
+    may never end. Only time and lap-button steps are allowed."""
+    if sport != "running" and any(ec.type == "distance" for ec in ecs):
+        raise ValueError(f"{sport} workouts can't end on distance — use time or lap.button.")
 _NO_TARGET = {
     "workoutTargetTypeId": 1,
     "workoutTargetTypeKey": "no.target",
@@ -136,13 +165,20 @@ def _interval_steps(warmup: Step, sets: list[IntervalSet], cooldown: Step) -> li
     return all_steps
 
 
-def _wrap_workout(name: str, all_steps: list, description: Optional[str]) -> dict:
+def _interval_end_conditions(warmup: Step, sets: list[IntervalSet], cooldown: Step) -> list:
+    return ([warmup.end_condition, cooldown.end_condition]
+            + [st.end_condition for iset in sets for st in (iset.work, iset.recovery)])
+
+
+def _wrap_workout(name: str, all_steps: list, description: Optional[str],
+                  sport: str = "running") -> dict:
+    sport_type = _sport_dict(sport)
     workout = {
         "workoutName": name,
-        "sportType": _RUNNING_SPORT,
+        "sportType": sport_type,
         "workoutSegments": [{
             "segmentOrder": 1,
-            "sportType": _RUNNING_SPORT,
+            "sportType": sport_type,
             "workoutSteps": all_steps,
         }],
     }
@@ -189,11 +225,18 @@ def create_continuous_run(
     distance_meters: Optional[float] = None,
     duration_seconds: Optional[float] = None,
     description: Optional[str] = None,
+    sport: Sport = "running",
 ) -> int:
-    """Create a single-step running workout template (easy, long, recovery, tempo).
+    """Create a single-step workout template (easy, long, recovery, tempo).
 
     Provide exactly one of `distance_meters` or `duration_seconds` — distance is
     the more natural unit for most runs.
+
+    `sport="cardio"` makes it a cardio session instead of a run: it starts
+    on the watch's Cardio activity and is not logged as a run. It does NOT
+    show up under the Elliptical activity (Garmin has no elliptical workout
+    type) — for elliptical intervals, tell the user to set them up on the watch.
+    Cardio sessions must use `duration_seconds`.
 
     Args:
         name: Template name in Garmin Connect (e.g. 'Easy 8k', 'Long 18k Z2').
@@ -202,11 +245,14 @@ def create_continuous_run(
         description: Free-text note shown on the watch & in Connect — use this for
             pace/HR guidance like 'Z2, 4:50-5:10/km, easy effort'. The watch will
             NOT alert if you drift outside it (deliberate).
+        sport: "running" (default) or "cardio" (watch's Cardio activity).
 
     Returns the new workout_id — pass it to schedule_workout to put it on a date.
     """
+    if sport != "running" and distance_meters is not None:
+        raise ValueError(f"{sport} workouts can't end on distance — use duration_seconds.")
     steps = _continuous_steps(distance_meters, duration_seconds, description)
-    return _upload(_wrap_workout(name, steps, description))
+    return _upload(_wrap_workout(name, steps, description, sport))
 
 
 @mcp.tool()
@@ -216,8 +262,23 @@ def create_interval_workout(
     sets: list[IntervalSet],
     cooldown: Step,
     description: Optional[str] = None,
+    sport: Sport = "running",
 ) -> int:
-    """Create a structured interval running workout template.
+    """Create a structured interval workout template (running by default).
+
+    `sport="cardio"` builds the same structure as a cardio session: it starts
+    on the watch's Cardio activity (not under Elliptical — Garmin has no
+    elliptical workout type), and is not logged as a run. Cardio steps must
+    end on time or lap.button, never distance. Example, 6×6 min with 1 min easy:
+
+        sport="cardio",
+        warmup={"end_condition": {"type": "lap.button"}, "description": "easy"},
+        sets=[{"repeats": 6,
+               "work": {"end_condition": {"type": "time", "value": 360},
+                        "description": "threshold HR"},
+               "recovery": {"end_condition": {"type": "time", "value": 60},
+                            "description": "easy"}}],
+        cooldown={"end_condition": {"type": "time", "value": 300}}
 
     `sets` is an ordered list of repeat groups. Example for 6×400m + 90s easy
     after 10 min warmup, 10 min cooldown:
@@ -248,8 +309,9 @@ def create_interval_workout(
 
     Returns the new workout_id.
     """
+    _check_no_distance(sport, _interval_end_conditions(warmup, sets, cooldown))
     steps = _interval_steps(warmup, sets, cooldown)
-    return _upload(_wrap_workout(name, steps, description))
+    return _upload(_wrap_workout(name, steps, description, sport))
 
 
 @mcp.tool()
@@ -263,6 +325,7 @@ def update_workout(
     distance_meters: Optional[float] = None,
     duration_seconds: Optional[float] = None,
     step_descriptions: Optional[dict[str, str]] = None,
+    sport: Optional[Sport] = None,
 ) -> dict:
     """Edit an existing workout template IN PLACE — same workout_id, so every
     scheduled instance and plan reference keeps pointing at it. Prefer this
@@ -280,6 +343,9 @@ def update_workout(
       new interval structure — same shapes as create_interval_workout.
     - `distance_meters` or `duration_seconds`: steps are replaced with a
       single continuous step — same as create_continuous_run.
+
+    `sport` ("running" / "cardio") switches the workout between a run and an
+    cardio session; omitted, the workout keeps its current sport.
 
     Anything not passed keeps its current value. `step_descriptions` cannot
     be combined with a structural replacement (the new steps carry their own
@@ -305,13 +371,26 @@ def update_workout(
         raise ValueError("step_descriptions cannot be combined with replacing the steps — "
                          "put the text on the new steps instead.")
 
+    current_sport = _sport_name(existing.get("sportType"))
+    if current_sport is None:
+        raise ValueError(
+            f"Workout {workout_id} is a {(existing.get('sportType') or {}).get('sportTypeKey')!r} "
+            "workout; update_workout only edits running and cardio workouts "
+            "(use update_strength_workout for strength)."
+        )
+    target_sport = sport or current_sport
+
     steps_replaced = False
     if any(a is not None for a in interval_args):
         if not all(a is not None for a in interval_args):
             raise ValueError("Replacing interval steps requires warmup, sets AND cooldown.")
+        _check_no_distance(target_sport, _interval_end_conditions(warmup, sets, cooldown))
         new_steps = _interval_steps(warmup, sets, cooldown)
         steps_replaced = True
     elif any(a is not None for a in continuous_args):
+        if target_sport != "running" and distance_meters is not None:
+            raise ValueError(f"{target_sport} workouts can't end on distance — "
+                             "use duration_seconds.")
         new_steps = _continuous_steps(
             distance_meters, duration_seconds,
             description if description is not None else existing.get("description"),
@@ -342,13 +421,32 @@ def update_workout(
         if missing:
             raise ValueError(f"No step with stepOrder {missing} in workout {workout_id}; "
                              "check get_workout_template.")
+    if target_sport != current_sport and not steps_replaced:
+        # Switching sport on the existing steps: a distance step would never
+        # end on the elliptical, so refuse that rather than ship a broken one.
+        def _has_distance(steps: list) -> bool:
+            return any(
+                (st.get("endCondition") or {}).get("conditionTypeKey") == "distance"
+                or _has_distance(st.get("workoutSteps") or [])
+                for st in steps
+            )
+        if target_sport != "running" and any(
+            _has_distance(seg.get("workoutSteps") or [])
+            for seg in payload.get("workoutSegments") or []
+        ):
+            raise ValueError(f"Workout {workout_id} has distance steps; pass new time-based "
+                             f"steps along with sport={target_sport!r}.")
+    sport_type = _sport_dict(target_sport)
+    payload["sportType"] = sport_type
     if steps_replaced:
-        payload["sportType"] = _RUNNING_SPORT
         payload["workoutSegments"] = [{
             "segmentOrder": 1,
-            "sportType": _RUNNING_SPORT,
+            "sportType": sport_type,
             "workoutSteps": new_steps,
         }]
+    else:
+        for seg in payload.get("workoutSegments") or []:
+            seg["sportType"] = sport_type
 
     g.client.put("connectapi", f"/workout-service/workout/{workout_id}",
                  json=payload, api=True)
@@ -367,6 +465,7 @@ def update_workout(
     return {
         "workout_id": int(workout_id),
         "name": payload.get("workoutName"),
+        "sport": target_sport,
         "steps_replaced": steps_replaced,
         "steps_patched": sorted(steps_patched),
         "scheduled_dates": scheduled,
