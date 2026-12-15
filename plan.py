@@ -6,7 +6,8 @@ workout entry has a `type` (used for compliance matching), a name +
 description, and optionally either a `continuous` block (for easy runs,
 long runs, tempos) or an `interval` block (for structured interval
 workouts) that maps 1:1 to the `create_continuous_run` /
-`create_interval_workout` tool inputs.
+`create_interval_workout` tool inputs. An optional `sport` ("running"
+default, or "cardio" for the watch's Cardio activity) picks the workout's Garmin sport.
 
 Materialization (pushing the plan to Garmin) lives in server.py since it
 needs the Garmin client + workout builders. This module handles plan I/O
@@ -44,6 +45,25 @@ VALID_PLAN_TYPES = {
     "easy", "threshold", "tempo", "intervals", "long", "prog-long",
     "race", "strength", "rest",
 }
+
+# `sport` on a plan entry: "running" (default) or "cardio" (Garmin's
+# cardio_training workout sport; runs on the watch's Cardio activity).
+VALID_SPORTS = {"running", "cardio"}
+
+
+def _uses_distance(w: dict) -> bool:
+    """True if a plan entry has any step that ends on distance."""
+    if (w.get("continuous") or {}).get("distance_m") is not None:
+        return True
+    iv = w.get("interval") or {}
+    steps = [iv.get("warmup"), iv.get("cooldown")]
+    for st in iv.get("sets") or []:
+        if isinstance(st, dict):
+            steps += [st.get("work"), st.get("recovery")]
+    return any(
+        isinstance(st, dict) and (st.get("end_condition") or {}).get("type") == "distance"
+        for st in steps
+    )
 
 
 def validate_plan(plan_data: dict) -> dict:
@@ -153,6 +173,16 @@ def validate_plan(plan_data: dict) -> dict:
                         for req in ("repeats", "work", "recovery"):
                             if req not in s:
                                 errors.append(f"{prefix} ({d}): sets[{j}] missing '{req}'")
+
+        sport = w.get("sport", "running")
+        if sport not in VALID_SPORTS:
+            errors.append(
+                f"{prefix} ({d}): unknown sport '{sport}'; expected one of {sorted(VALID_SPORTS)}"
+            )
+        elif sport != "running" and _uses_distance(w):
+            errors.append(
+                f"{prefix} ({d}): {sport} workouts can't end on distance — use time or lap.button"
+            )
 
     return {
         "ok": not errors,
